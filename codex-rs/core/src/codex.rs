@@ -3044,6 +3044,7 @@ impl Session {
             .await;
 
         let mut manager = self.services.mcp_connection_manager.write().await;
+        manager.shutdown(); // Explicitly clean up old MCP servers before replacing
         *manager = refreshed_manager;
     }
 
@@ -3998,6 +3999,23 @@ mod handlers {
             .terminate_all_processes()
             .await;
         sess.services.zsh_exec_bridge.shutdown().await;
+
+        // Cancel any in-progress MCP server startup to avoid racing with
+        // the shutdown that follows.
+        sess.services
+            .mcp_startup_cancellation_token
+            .lock()
+            .await
+            .cancel();
+
+        // Shut down all MCP server connections so their child processes are
+        // cleaned up via ProcessGroupGuard::drop().
+        sess.services
+            .mcp_connection_manager
+            .write()
+            .await
+            .shutdown();
+
         info!("Shutting down Codex instance");
         let history = sess.clone_history().await;
         let turn_count = history

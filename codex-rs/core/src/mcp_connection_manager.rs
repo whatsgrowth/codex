@@ -832,6 +832,29 @@ impl McpConnectionManager {
 
         Ok(())
     }
+
+    /// Shut down all managed MCP server connections.
+    ///
+    /// This drains the internal client map so that each [`AsyncManagedClient`]
+    /// is dropped. When the last reference to the underlying
+    /// [`RmcpClient`] is released, its [`ProcessGroupGuard`] sends SIGTERM
+    /// (and eventually SIGKILL) to the MCP server process group.
+    pub(crate) fn shutdown(&mut self) {
+        self.clients.drain();
+    }
+}
+
+impl Drop for McpConnectionManager {
+    fn drop(&mut self) {
+        if !self.clients.is_empty() {
+            warn!(
+                "McpConnectionManager dropped with {} active client(s); \
+                 cleaning up MCP server processes",
+                self.clients.len()
+            );
+            self.clients.drain();
+        }
+    }
 }
 
 async fn emit_update(
@@ -1312,6 +1335,13 @@ mod tests {
     use rmcp::model::JsonObject;
     use std::collections::HashSet;
     use std::sync::Arc;
+
+    #[test]
+    fn shutdown_drains_all_clients() {
+        let mut manager = McpConnectionManager::default();
+        manager.shutdown();
+        assert!(manager.clients.is_empty());
+    }
 
     fn create_test_tool(server_name: &str, tool_name: &str) -> ToolInfo {
         ToolInfo {
